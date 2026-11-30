@@ -18,6 +18,7 @@ from access_control import (
     clear_viewer_cache,
     current_email,
     is_manager,
+    load_limited_emails,
     load_manager_emails,
     normalise_email,
 )
@@ -62,6 +63,9 @@ def _render_add_form(connect) -> None:
     email = normalise_email(entered)
     if not is_valid_email(email):
         st.error("Enter one full email address, such as name@example.org.")
+    elif email in load_limited_emails():
+        # Limited access takes priority, so adding them here would do nothing.
+        st.info(f"Access for {email} is set in the app settings and can't be changed here.")
     elif email in load_manager_emails():
         st.info(f"{email} is a manager and already has access.")
     else:
@@ -74,7 +78,7 @@ def _render_add_form(connect) -> None:
 
 def _render_people(connect) -> None:
     st.subheader("People with access")
-    for email in sorted(load_manager_emails()):
+    for email in sorted(load_manager_emails() - load_limited_emails()):
         st.markdown("**Manager** (can't be removed here)")
         st.text(email)
 

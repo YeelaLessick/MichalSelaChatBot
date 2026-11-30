@@ -4,10 +4,13 @@ Dashboard access control: Google sign-in plus approved emails.
 Signing in only proves who someone is. Access also needs a Google-verified
 email that belongs to either:
 - a manager, listed in [access].admin_emails in Streamlit secrets, or
-- a viewer, whom managers add on the Manage access page (stored in Postgres).
+- a viewer, whom managers add on the Manage access page (stored in Postgres), or
+- a limited user, listed in [access].limited_emails in Streamlit secrets. They
+  can't see conversations or individual records. This takes priority if the
+  email is also a manager or a viewer.
 
 If sign-in settings are missing, nobody gets in. If the viewer list can't be
-loaded, only managers get in.
+loaded, only managers and limited users get in.
 """
 
 from __future__ import annotations
@@ -66,6 +69,11 @@ def load_manager_emails() -> frozenset[str]:
     return parse_allowed_emails(_secrets_section("access").get("admin_emails"))
 
 
+def load_limited_emails() -> frozenset[str]:
+    """Read the limited users' emails from Streamlit secrets."""
+    return parse_allowed_emails(_secrets_section("access").get("limited_emails"))
+
+
 @st.cache_data(ttl=VIEWER_CACHE_SECONDS, show_spinner=False)
 def _load_viewer_emails(_connect) -> frozenset[str]:
     """Read the viewers' emails. Errors are raised, so failures are never cached."""
@@ -82,15 +90,21 @@ def current_email() -> str:
 
 
 def is_manager(user: Mapping) -> bool:
-    return user.get("is_logged_in") is True and is_authorised(user, load_manager_emails())
+    # Limited access takes priority, so a limited user is never a manager.
+    managers = load_manager_emails() - load_limited_emails()
+    return user.get("is_logged_in") is True and is_authorised(user, managers)
 
 
 def _logout_button(container, label: str) -> None:
     container.button(label, on_click=st.logout)
 
 
-def require_authorised_user(connect) -> None:
-    """Stop the script unless the visitor is signed in and on the approved list.
+def require_authorised_user(connect) -> bool:
+    """Stop the script unless the visitor is signed in and approved.
+
+    Returns True for full access (managers and viewers), or False for limited
+    access. With limited access, the caller must not load or show conversations
+    or individual records.
 
     Must run on every rerun, before any data is loaded. The result is
     deliberately not kept in session state, so removing someone takes effect.
@@ -107,9 +121,13 @@ def require_authorised_user(connect) -> None:
         st.button("Sign in with Google", type="primary", on_click=st.login)
         st.stop()
 
+    # Check this first: limited access takes priority over the other roles.
+    if is_authorised(st.user, load_limited_emails()):
+        return False
+
     # Managers don't depend on the database, so they can't be locked out by it.
     if is_manager(st.user):
-        return
+        return True
 
     try:
         viewer_emails = _load_viewer_emails(connect)
@@ -126,6 +144,8 @@ def require_authorised_user(connect) -> None:
         st.caption(f"Signed in as: {current_email() or 'unknown'}")
         _logout_button(st, "Sign out and use another account")
         st.stop()
+
+    return True
 
 
 def render_account_controls() -> None:

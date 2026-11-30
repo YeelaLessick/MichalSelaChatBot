@@ -487,8 +487,10 @@ st.set_page_config(
 )
 
 # Must stay above all data loading: it stops the script for unapproved visitors.
-require_authorised_user(_connect)
+has_full_access = require_authorised_user(_connect)
 render_account_controls()
+if not has_full_access:
+    st.sidebar.caption("Limited access: conversations and individual records are hidden.")
 
 # Managers only. Caller data isn't loaded while this page is open.
 if render_access_page(_connect):
@@ -537,8 +539,11 @@ if channels:
     selected_channels = st.sidebar.multiselect("Channel", channels, default=channels)
     df = df[df["channel"].isin(selected_channels)]
 
-# Phone number search (partial match)
-phone_query = st.sidebar.text_input("Phone number", value="").strip()
+# Phone number search (partial match). Full access only: filtering the charts by
+# phone number would show one caller's details.
+phone_query = (
+    st.sidebar.text_input("Phone number", value="").strip() if has_full_access else ""
+)
 if phone_query and "phone_number" in df.columns:
     df = df[
         df["phone_number"].fillna("").astype(str).str.contains(phone_query, case=False, regex=False)
@@ -551,7 +556,17 @@ if st.sidebar.button("🔄 Refresh Data"):
 
 st.sidebar.markdown("---")
 st.sidebar.info(f"Showing **{len(df)}** extraction records")
-st.sidebar.markdown("[📄 Go to Raw Extraction Data](#raw-extraction-data)")
+if has_full_access:
+    st.sidebar.markdown("[📄 Go to Raw Extraction Data](#raw-extraction-data)")
+
+
+def _render_footer() -> None:
+    st.markdown("---")
+    st.caption(
+        f"Dashboard last refreshed: {datetime.now(ZoneInfo(ISRAEL_TZ)).strftime('%Y-%m-%d %H:%M')} (Israel time) · "
+        f"Data source: Postgres ({PG_DB}@{PG_HOST})"
+    )
+
 
 # ---------------------------------------------------------------------------
 # Cost Overview (from Azure Cost export in Blob Storage)
@@ -917,6 +932,12 @@ if "conversation_time" in df.columns:
 else:
     col_u2.info("No duration data available")
 
+# Everything below shows individual records or conversations. Keep this stop
+# above it, so limited users' sessions never load or show them.
+if not has_full_access:
+    _render_footer()
+    st.stop()
+
 # ---------------------------------------------------------------------------
 # Raw Data Table
 # ---------------------------------------------------------------------------
@@ -1014,8 +1035,4 @@ with st.expander("Show full conversations", expanded=False):
 # ---------------------------------------------------------------------------
 # Footer
 # ---------------------------------------------------------------------------
-st.markdown("---")
-st.caption(
-    f"Dashboard last refreshed: {datetime.now(ZoneInfo(ISRAEL_TZ)).strftime('%Y-%m-%d %H:%M')} (Israel time) · "
-    f"Data source: Postgres ({PG_DB}@{PG_HOST})"
-)
+_render_footer()
