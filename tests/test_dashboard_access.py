@@ -14,6 +14,7 @@ import access_control as ac
 
 APPROVED = "person@example.org"
 MANAGER = "manager@example.org"
+LIMITED = "limited@example.org"
 AUTH = {key: "value" for key in ac._REQUIRED_AUTH_KEYS}
 
 
@@ -27,8 +28,10 @@ def signed_in(email=APPROVED, verified=True):
 
 @pytest.fixture
 def run_gate(monkeypatch):
-    def run(user, viewers=frozenset({APPROVED}), managers=[MANAGER], auth=AUTH):
-        access = {} if managers is None else {"admin_emails": managers}
+    def run(user, viewers=frozenset({APPROVED}), managers=[MANAGER], auth=AUTH, limited=[LIMITED]):
+        access = {"limited_emails": limited}
+        if managers is not None:
+            access["admin_emails"] = managers
         fake_st = MagicMock()
         fake_st.secrets = {"auth": auth, "access": access}
         fake_st.user = user
@@ -40,7 +43,7 @@ def run_gate(monkeypatch):
         )
         monkeypatch.setattr(ac, "st", fake_st)
         monkeypatch.setattr(ac, "_load_viewer_emails", loader)
-        ac.require_authorised_user(MagicMock())
+        return ac.require_authorised_user(MagicMock())
 
     return run
 
@@ -51,7 +54,33 @@ def test_parse_cleans_emails_and_ignores_bad_values():
 
 
 def test_approved_user_passes_ignoring_case(run_gate):
-    run_gate(signed_in("Person@Example.ORG"))
+    assert run_gate(signed_in("Person@Example.ORG")) is True
+
+
+def test_managers_get_full_access_and_limited_users_do_not(run_gate):
+    assert run_gate(signed_in(MANAGER)) is True
+    assert run_gate(signed_in("Limited@Example.org")) is False
+
+
+def test_limited_access_takes_priority(run_gate):
+    assert run_gate(signed_in(), limited=[APPROVED]) is False
+    assert run_gate(signed_in(MANAGER), limited=[MANAGER]) is False
+    assert not ac.is_manager(signed_in(MANAGER))
+
+
+def test_limited_access_does_not_need_the_database(run_gate):
+    assert run_gate(signed_in(LIMITED), viewers=RuntimeError("down")) is False
+
+
+@pytest.mark.parametrize("limited", [None, [], {}, LIMITED])
+def test_missing_or_invalid_limited_list_grants_nothing(run_gate, limited):
+    with pytest.raises(Stopped):
+        run_gate(signed_in(LIMITED), limited=limited)
+
+
+def test_unverified_limited_user_is_blocked(run_gate):
+    with pytest.raises(Stopped):
+        run_gate(signed_in(LIMITED, verified=False))
 
 
 @pytest.mark.parametrize(

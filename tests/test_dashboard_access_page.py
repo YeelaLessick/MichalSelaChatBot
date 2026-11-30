@@ -19,6 +19,7 @@ import access_store
 
 MANAGER = "manager@example.org"
 VIEWER = "viewer@example.org"
+LIMITED = "limited@example.org"
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 SCRIPT = """
@@ -83,7 +84,7 @@ def open_app(monkeypatch, store):
         monkeypatch.setattr(st, "user", user)
         app = AppTest.from_string(SCRIPT, default_timeout=20)
         app.secrets["auth"] = {key: "x" for key in ac._REQUIRED_AUTH_KEYS}
-        app.secrets["access"] = {"admin_emails": [MANAGER]}
+        app.secrets["access"] = {"admin_emails": [MANAGER], "limited_emails": [LIMITED]}
         return app.run()
 
     return open_as
@@ -126,6 +127,21 @@ def test_viewer_cannot_open_the_page_with_session_state(open_app):
     app.session_state[access_page._PAGE_OPEN] = True
     app.run()
     assert "Add" not in labels(app)
+
+
+def test_limited_user_cannot_open_the_page(open_app):
+    app = open_app(LIMITED)
+    assert "👥 Manage access" not in labels(app)
+    app.session_state[access_page._PAGE_OPEN] = True
+    app.run()
+    assert "Add" not in labels(app)
+
+
+def test_limited_user_is_not_listed_and_cannot_be_added(open_app, store):
+    app = open_page(open_app)
+    assert LIMITED not in [t.value for t in app.text]
+    submit_email(app, LIMITED)
+    assert LIMITED not in store.users and store.log == []
 
 
 def test_manager_adds_a_viewer(open_app, store):

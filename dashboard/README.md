@@ -41,9 +41,18 @@ and it must belong to one of these:
   dashboard and manage viewers.
 - **Viewers:** added by managers and stored in the database. They can see the
   dashboard but can't manage access.
+- **Limited users (optional):** listed in `limited_emails` in the app's secrets.
+  They can see the totals, charts and costs, but not full conversations, raw
+  records or phone number search. They can't manage access and aren't listed on
+  the Manage access page.
+
+Limited access takes priority if someone is also a manager or a viewer. **Don't
+rely on that:** remove them from the other lists too, so they don't get full
+access if they're later removed from `limited_emails`. The totals and charts
+aren't anonymous: with narrow filters, they can describe a single conversation.
 
 If sign-in settings are missing, nobody gets in. If the viewer list can't be
-loaded, only managers get in. The old `allowed_emails` setting is no longer used.
+loaded, only managers and limited users get in. The old `allowed_emails` setting is no longer used.
 
 ### Managing viewers (managers)
 
@@ -60,13 +69,14 @@ including who made them. No email is sent to people who are added.
 
 Require two-step verification for everyone with access.
 
-### Changing managers
+### Changing managers and limited users
 
-Managers can't be changed in the dashboard. Update the app's secrets:
+These can't be changed in the dashboard. Update the app's secrets:
 
 ```toml
 [access]
 admin_emails = ["manager@example.org"]
+limited_emails = ["support@example.org"]  # optional
 ```
 
 Streamlit Cloud can take about a minute to apply the change. Check whether a
