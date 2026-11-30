@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "dashboard"))
 import access_control as ac
 
 APPROVED = "person@example.org"
+MANAGER = "manager@example.org"
 AUTH = {key: "value" for key in ac._REQUIRED_AUTH_KEYS}
 
 
@@ -26,14 +27,20 @@ def signed_in(email=APPROVED, verified=True):
 
 @pytest.fixture
 def run_gate(monkeypatch):
-    def run(user, allowed=[APPROVED], auth=AUTH):
-        access = {} if allowed is None else {"allowed_emails": allowed}
+    def run(user, viewers=frozenset({APPROVED}), managers=[MANAGER], auth=AUTH):
+        access = {} if managers is None else {"admin_emails": managers}
         fake_st = MagicMock()
         fake_st.secrets = {"auth": auth, "access": access}
         fake_st.user = user
         fake_st.stop.side_effect = Stopped
+        failed = isinstance(viewers, Exception)
+        loader = MagicMock(
+            side_effect=viewers if failed else None,
+            return_value=None if failed else viewers,
+        )
         monkeypatch.setattr(ac, "st", fake_st)
-        ac.require_authorised_user()
+        monkeypatch.setattr(ac, "_load_viewer_emails", loader)
+        ac.require_authorised_user(MagicMock())
 
     return run
 
@@ -66,25 +73,44 @@ def test_unapproved_or_unverified_user_is_blocked(run_gate, user):
         run_gate(user)
 
 
-@pytest.mark.parametrize("allowed", [None, [], [""], {}, APPROVED])
-def test_missing_empty_or_invalid_list_blocks_everyone(run_gate, allowed):
+def test_empty_viewer_list_blocks_viewers(run_gate):
     with pytest.raises(Stopped):
-        run_gate(signed_in(), allowed=allowed)
+        run_gate(signed_in(), viewers=frozenset())
 
 
-def test_missing_access_section_approves_nobody(monkeypatch):
-    monkeypatch.setattr(ac, "st", MagicMock(secrets={}))
-    assert ac.load_allowed_emails() == frozenset()
+def test_database_error_blocks_viewers_but_not_managers(run_gate):
+    error = RuntimeError("database unavailable")
+    with pytest.raises(Stopped):
+        run_gate(signed_in(), viewers=error)
+    run_gate(signed_in(MANAGER), viewers=error)
+
+
+@pytest.mark.parametrize("managers", [None, [], [""], {}, MANAGER])
+def test_missing_empty_or_invalid_manager_list_has_no_managers(run_gate, managers):
+    with pytest.raises(Stopped):
+        run_gate(signed_in(MANAGER), managers=managers)
+
+
+def test_unverified_manager_is_blocked(run_gate):
+    with pytest.raises(Stopped):
+        run_gate(signed_in(MANAGER, verified=False))
 
 
 @pytest.mark.parametrize("missing", ac._REQUIRED_AUTH_KEYS)
 def test_missing_sign_in_setting_blocks_everyone(run_gate, missing):
     auth = {key: value for key, value in AUTH.items() if key != missing}
-    with pytest.raises(Stopped):
-        run_gate(signed_in(), auth=auth)
+    for email in (APPROVED, MANAGER):
+        with pytest.raises(Stopped):
+            run_gate(signed_in(email), auth=auth)
 
 
-def test_removed_user_is_blocked_on_the_next_run(run_gate):
+def test_removed_viewer_is_blocked_on_the_next_run(run_gate):
     run_gate(signed_in())
     with pytest.raises(Stopped):
-        run_gate(signed_in(), allowed=["other@example.org"])
+        run_gate(signed_in(), viewers=frozenset({"other@example.org"}))
+
+
+def test_old_allowed_emails_setting_grants_nothing(monkeypatch):
+    secrets = {"access": {"allowed_emails": [APPROVED]}}
+    monkeypatch.setattr(ac, "st", MagicMock(secrets=secrets))
+    assert ac.load_manager_emails() == frozenset()

@@ -30,6 +30,7 @@ from collections import Counter
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from config import MULTI_VALUE_FIELDS
 from access_control import render_account_controls, require_authorised_user
+from access_page import render_access_page
 
 # All timestamps are stored in UTC but displayed in Israel local time.
 ISRAEL_TZ = "Asia/Jerusalem"
@@ -486,8 +487,12 @@ st.set_page_config(
 )
 
 # Must stay above all data loading: it stops the script for unapproved visitors.
-require_authorised_user()
+require_authorised_user(_connect)
 render_account_controls()
+
+# Managers only. Caller data isn't loaded while this page is open.
+if render_access_page(_connect):
+    st.stop()
 
 st.title("💜 Michal Sela Chatbot – Statistics")
 st.caption("Live statistics from conversation extractions stored in Postgres")
