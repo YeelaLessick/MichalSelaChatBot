@@ -30,28 +30,59 @@ Interactive Streamlit dashboard that visualises conversation-extraction statisti
   POSTGRES_USE_AAD=false
   ```
 
-- Google sign-in and the approved email list, set up as described below
+- Google sign-in and at least one manager, set up as described below
 
 ## Sign-in and Access
 
-People sign in with their Google account. They can see the dashboard only if
-Google has verified their email **and** it is in `allowed_emails` in the app's
-secrets. If settings are missing, or the list is empty or invalid, nobody gets in.
+People sign in with their Google account. Google must have verified their email,
+and it must belong to one of these:
 
-### Managing access
+- **Managers:** listed in `admin_emails` in the app's secrets. They can see the
+  dashboard and manage viewers.
+- **Viewers:** added by managers and stored in the database. They can see the
+  dashboard but can't manage access.
 
-Whoever manages the app's Streamlit secrets manages the list:
+If sign-in settings are missing, nobody gets in. If the viewer list can't be
+loaded, only managers get in. The old `allowed_emails` setting is no longer used.
+
+### Managing viewers (managers)
+
+1. Click **👥 Manage access** in the sidebar.
+2. To add someone, enter their Google account email and click **Add**. Use their
+   main account email; aliases and groups don't work. **Check the spelling:
+   whoever owns that account will be able to see caller data.**
+3. To remove someone, click **Remove**, then **Yes, remove**.
+
+Removed people are blocked the next time they use or reload the dashboard,
+usually right away and normally within 30 seconds. Anything already on their
+screen can stay there until then. **Recent changes** shows the last 50 changes,
+including who made them. No email is sent to people who are added.
+
+Require two-step verification for everyone with access.
+
+### Changing managers
+
+Managers can't be changed in the dashboard. Update the app's secrets:
 
 ```toml
 [access]
-allowed_emails = ["person1@example.org", "person2@example.org"]
+admin_emails = ["manager@example.org"]
 ```
 
-- List each person's main account email. Aliases and groups don't work.
-- To remove someone, delete their email and save. Streamlit Cloud can take about
-  a minute to apply changes. Ask them to reload, because anything already on
-  their screen can stay there until they use or reload the dashboard.
-- Require two-step verification for approved accounts.
+Streamlit Cloud can take about a minute to apply the change. Check whether a
+former manager is also listed as a viewer, and remove them if needed.
+
+### Database setup
+
+The first time a manager opens **Manage access**, the dashboard creates its two
+tables. If its database user isn't allowed to, a database admin must run
+[`access_schema.sql`](access_schema.sql) once in the same database, then run this
+with the dashboard's database user (its `user` setting under `[postgres]`):
+
+```sql
+GRANT SELECT, INSERT, DELETE ON dashboard_access_users TO "dashboard-user";
+GRANT SELECT, INSERT ON dashboard_access_log TO "dashboard-user";
+```
 
 ### First-time setup
 
