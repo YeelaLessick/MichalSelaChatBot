@@ -14,7 +14,6 @@ import time
 import threading
 import io
 import re
-import hmac
 import calendar
 import streamlit as st
 import pandas as pd
@@ -30,6 +29,7 @@ from collections import Counter
 # Add parent directory to path so we can import config
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from config import MULTI_VALUE_FIELDS
+from access_control import render_account_controls, require_authorised_user
 
 # All timestamps are stored in UTC but displayed in Israel local time.
 ISRAEL_TZ = "Asia/Jerusalem"
@@ -117,59 +117,6 @@ def _get_cost_secret(key: str, env_key: str, default: str = "") -> str:
 
     return os.getenv(env_key, default)
 
-
-def _get_auth_secret(key: str, env_key: str, default: str = "") -> str:
-    """Resolve dashboard auth config from [auth] secrets, top-level secrets, then env."""
-    try:
-        auth_block = st.secrets.get("auth", {})
-        lookup_keys = [key, key.lower(), key.upper(), env_key, env_key.lower(), env_key.upper()]
-
-        for lk in lookup_keys:
-            if lk in auth_block:
-                return str(auth_block[lk])
-
-        for lk in lookup_keys:
-            if lk in st.secrets:
-                return str(st.secrets[lk])
-    except (KeyError, FileNotFoundError, AttributeError):
-        pass
-
-    env_lookup = [env_key, env_key.lower(), env_key.upper()]
-    for ek in env_lookup:
-        val = os.getenv(ek)
-        if val:
-            return val
-
-    return default
-
-
-def require_dashboard_password() -> None:
-    """Block the dashboard until the configured password is provided."""
-    expected_password = _get_auth_secret("password", "DASHBOARD_PASSWORD")
-
-    if not expected_password:
-        st.error(
-            "Dashboard password is not configured. Add [auth].password or DASHBOARD_PASSWORD."
-        )
-        st.stop()
-
-    if st.session_state.get("dashboard_authenticated"):
-        return
-
-    st.title("🔒 Dashboard Locked")
-    st.caption("Enter the dashboard password to continue.")
-
-    with st.form("dashboard-login"):
-        password_input = st.text_input("Password", type="password")
-        submitted = st.form_submit_button("Unlock Dashboard")
-
-    if submitted:
-        if hmac.compare_digest(password_input, expected_password):
-            st.session_state["dashboard_authenticated"] = True
-            st.rerun()
-        st.error("Incorrect password.")
-
-    st.stop()
 
 # ---------------------------------------------------------------------------
 # Postgres helpers (with AAD token caching)
@@ -538,7 +485,9 @@ st.set_page_config(
     layout="wide",
 )
 
-require_dashboard_password()
+# Must stay above all data loading: it stops the script for unapproved visitors.
+require_authorised_user()
+render_account_controls()
 
 st.title("💜 Michal Sela Chatbot – Statistics")
 st.caption("Live statistics from conversation extractions stored in Postgres")
@@ -593,10 +542,6 @@ if phone_query and "phone_number" in df.columns:
 # Refresh button
 if st.sidebar.button("🔄 Refresh Data"):
     st.cache_data.clear()
-    st.rerun()
-
-if st.sidebar.button("🔒 Lock Dashboard"):
-    st.session_state.pop("dashboard_authenticated", None)
     st.rerun()
 
 st.sidebar.markdown("---")
